@@ -2,8 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 use sqlx::postgres::PgPoolOptions;
 
+use backend::api::{self, AppState};
 use backend::config::ApiConfig;
-use backend::routes::{self, AppState};
 
 #[tokio::main]
 async fn main() {
@@ -26,7 +26,7 @@ async fn main() {
         db,
         config: config.clone(),
     };
-    let app = routes::app(state);
+    let app = api::app(state);
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await

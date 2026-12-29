@@ -11,9 +11,8 @@ pub struct AppState {
     pub config: Arc<ApiConfig>,
 }
 pub fn app(state: AppState) -> Router {
-    Router::new()
-        .route("/health", get(health))
-        .with_state(state)
+    let api = Router::new().route("/health", get(health));
+    Router::new().nest("/api/v1", api).with_state(state)
 }
 
 async fn health() -> &'static str {
