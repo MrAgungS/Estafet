@@ -1,0 +1,14 @@
+FROM rust:1-trixie AS build
+WORKDIR /app
+COPY . .
+RUN cargo build --release --locked --bin worker
+
+FROM debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /app/target/release/worker /usr/local/bin/worker
+RUN useradd --system --create-home worker
+USER worker
+WORKDIR /home/worker
+CMD ["worker"]

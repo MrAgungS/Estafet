@@ -1,0 +1,74 @@
+name: estafet
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: estafet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: estafet
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U estafet -d estafet"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?set in .env}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?set in .env}
+      GARAGE_DEFAULT_ACCESS_KEY: ${S3_ACCESS_KEY:?set in .env}
+      GARAGE_DEFAULT_SECRET_KEY: ${S3_SECRET_KEY:?set in .env}
+      GARAGE_DEFAULT_BUCKET: estafet
+    ports:
+      - "127.0.0.1:3900:3900"   # S3 API
+      - "127.0.0.1:3903:3903"   # Admin API and web UI
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+
+  # Start with: docker compose --profile worker up -d --build
+  worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.worker
+    profiles: ["worker"]
+    init: true
+    environment:
+      DATABASE_URL: postgres://estafet:${POSTGRES_PASSWORD}@postgres:5432/estafet
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      S3_BUCKET: estafet
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage:
+        condition: service_started
+
+  # One-off task: docker compose run --rm cors
+  cors:
+    image: amazon/aws-cli
+    profiles: ["tools"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      AWS_DEFAULT_REGION: garage
+    volumes:
+      - ./cors.json:/cors.json:ro
+    command: >
+      --endpoint-url http://garage:3900
+      s3api put-bucket-cors --bucket estafet --cors-configuration file:///cors.json
+
+volumes:
+  postgres_data:
+  garage_meta:
+  garage_data:

@@ -1,0 +1,9 @@
+# rahasia
+.env
+
+# hasil build Rust
+target/
+
+# Vue
+node_modules/
+dist/
