@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use backend::storage::create_client;
 use sqlx::postgres::PgPoolOptions;
 
 use backend::api::{self, AppState};
@@ -22,10 +23,21 @@ async fn main() {
         .await
         .expect("migration failed");
 
+    let s3client = create_client(&config.s3).await;
+
+    s3client
+        .head_bucket()
+        .bucket(&config.s3.bucket)
+        .send()
+        .await
+        .expect("cannot access S3 bucket, is Garage running?");
+
     let state = AppState {
         db,
         config: config.clone(),
+        s3: s3client,
     };
+
     let app = api::app(state);
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
