@@ -118,8 +118,39 @@ pub async fn create_upload(
 pub async fn confirm_upload(
     State(state): State<AppState>,
     id: Result<Path<Uuid>, PathRejection>,
-) -> Result<&'static str, ApiError> {
+) -> Result<String, ApiError> {
     let Path(id) = id.map_err(|_| ApiError::InvalidRequest)?;
 
-    Ok("ok")
+    let row: Option<(String, Option<Uuid>, bool)> = sqlx::query_as(
+        r#"
+            SELECT status, video_id, expires_at <= NOW()
+            FROM upload_sessions WHERE id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| {
+        eprintln!("select upload session error: {e}");
+        ApiError::Internal
+    })?;
+
+    let Some((status, video_id, expired)) = row else {
+        return Err(ApiError::UploadNotFound);
+    };
+
+    if status == "confirmed" {
+        let Some(video_id) = video_id else {
+            eprintln!("upload session {id} is confirmed but has no video_id");
+            return Err(ApiError::Internal);
+        };
+
+        return Ok(video_id.to_string());
+    }
+
+    if expired {
+        return Err(ApiError::UploadExpired);
+    }
+
+    Ok("ok".to_string())
 }
