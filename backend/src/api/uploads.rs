@@ -1,9 +1,21 @@
-use axum::{Json, extract::rejection::JsonRejection};
-use serde::Deserialize;
+use aws_sdk_s3::presigning::PresigningConfig;
+use axum::{
+    Json,
+    extract::{
+        Path, State,
+        rejection::{JsonRejection, PathRejection},
+    },
+    http::StatusCode,
+};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
-use crate::api::errors::ApiError;
+use crate::api::{AppState, errors::ApiError};
 
 const MAX_SIZE: u64 = 500 * 1024 * 1024;
+const PRESIGNING_TIME: u64 = 15 * 60;
 const ALLOWED_TYPES: [&str; 3] = ["video/mp4", "video/quicktime", "video/webm"];
 
 #[derive(Deserialize)]
@@ -13,9 +25,26 @@ pub struct CreateUploadRequest {
     content_type: String,
 }
 
+#[derive(Serialize)]
+struct UploadHeaders {
+    #[serde(rename = "Content-Type")]
+    content_type: String,
+}
+
+#[derive(Serialize)]
+pub struct CreateUploadResponse {
+    upload_id: Uuid,
+    upload_url: String,
+    method: &'static str,
+    headers: UploadHeaders,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
 pub async fn create_upload(
+    State(state): State<AppState>,
     payload: Result<Json<CreateUploadRequest>, JsonRejection>,
-) -> Result<&'static str, ApiError> {
+) -> Result<(StatusCode, Json<CreateUploadResponse>), ApiError> {
     let Ok(Json(req)) = payload else {
         return Err(ApiError::InvalidRequest);
     };
@@ -32,5 +61,65 @@ pub async fn create_upload(
         return Err(ApiError::UnsupportedType);
     }
 
-    Ok("Ok")
+    let upload_id = Uuid::new_v4();
+    let key = format!("uploads/{}", upload_id);
+
+    let presigning =
+        PresigningConfig::expires_in(Duration::from_secs(PRESIGNING_TIME)).map_err(|e| {
+            eprintln!("presigning config error: {e}");
+            ApiError::Internal
+        })?;
+
+    let presigned = state
+        .s3
+        .put_object()
+        .bucket(&state.config.s3.bucket)
+        .key(&key)
+        .content_type(&req.content_type)
+        .presigned(presigning)
+        .await
+        .map_err(|e| {
+            eprintln!("Presign error: {e}");
+            ApiError::Internal
+        })?;
+
+    let expires_at: time::OffsetDateTime = sqlx::query_scalar(
+        r#"INSERT INTO 
+        upload_sessions (id, object_key, filename, content_type, declared_size, expires_at)
+        VALUES ($1, $2, $3, $4, $5, NOW() + ($6 * INTERVAL '1 second')) 
+        RETURNING expires_at"#,
+    )
+    .bind(upload_id)
+    .bind(&key)
+    .bind(&req.filename)
+    .bind(&req.content_type)
+    .bind(req.size_bytes as i64)
+    .bind(PRESIGNING_TIME as i64)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| {
+        eprintln!("Insert uploads session error: {e}");
+        ApiError::Internal
+    })?;
+
+    let res = CreateUploadResponse {
+        upload_id,
+        upload_url: presigned.uri().to_string(),
+        method: "PUT",
+        headers: UploadHeaders {
+            content_type: req.content_type,
+        },
+        expires_at,
+    };
+
+    Ok((StatusCode::CREATED, Json(res)))
+}
+
+pub async fn confirm_upload(
+    State(state): State<AppState>,
+    id: Result<Path<Uuid>, PathRejection>,
+) -> Result<&'static str, ApiError> {
+    let Path(id) = id.map_err(|_| ApiError::InvalidRequest)?;
+
+    Ok("ok")
 }

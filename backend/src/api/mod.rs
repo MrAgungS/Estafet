@@ -3,7 +3,10 @@ use axum::{Router, routing::get, routing::post};
 use sqlx::PgPool;
 use std::sync::Arc;
 
-use crate::{api::uploads::create_upload, config::ApiConfig};
+use crate::{
+    api::uploads::{confirm_upload, create_upload},
+    config::ApiConfig,
+};
 mod errors;
 mod uploads;
 
@@ -17,7 +20,8 @@ pub struct AppState {
 pub fn app(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health))
-        .route("/uploads", post(create_upload));
+        .route("/uploads", post(create_upload))
+        .route("/uploads/{upload_id}/confirm", post(confirm_upload));
     Router::new().nest("/api/v1", api).with_state(state)
 }
 

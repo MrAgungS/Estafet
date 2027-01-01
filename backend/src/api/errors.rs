@@ -7,6 +7,8 @@ pub enum ApiError {
     FileTooLarge,
     UnsupportedType,
     Internal,
+    UploadNotFound,
+    UploadExpired,
 }
 
 #[derive(Serialize)]
@@ -42,6 +44,16 @@ impl IntoResponse for ApiError {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
                 "Something went wrong.",
+            ),
+            ApiError::UploadNotFound => (
+                StatusCode::NOT_FOUND,
+                "UPLOAD_NOT_FOUND",
+                "Request Upload was not found",
+            ),
+            ApiError::UploadExpired => (
+                StatusCode::GONE,
+                "UPLOAD_EXPIRED",
+                "Upload session has expired",
             ),
         };
 
